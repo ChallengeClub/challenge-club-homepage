@@ -19,12 +19,6 @@ const COUNT = Number(process.env.CONNPASS_COUNT || 50);
 const DAYS_BACK  = Number(process.env.CONNPASS_RANGE_DAYS_BACK  || 0);
 const DAYS_AHEAD = Number(process.env.CONNPASS_RANGE_DAYS_AHEAD || 60);
 
-// === 事前チェック ===
-if (!API_KEY) {
-  console.error("ERROR: CONNPASS_API_KEY is not set.");
-  process.exit(1);
-}
-
 // === 期間ウィンドウ ===
 // JST だからといって +9h などの手動補正はしない。
 // APIの ISO8601(+09:00 等) は Date() で適切に比較できる。
@@ -45,7 +39,15 @@ function clampText(str, max = 140) {
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }
 
-async function main() {
+async function writeEvents(events) {
+  await fs.mkdir("_data", { recursive: true });
+  await fs.writeFile(OUT, JSON.stringify({ updatedAt: new Date().toISOString(), events }, null, 2));
+  console.log(`[connpass] Saved ${events.length} events to ${OUT}`);
+}
+
+async function fetchEvents() {
+  if (!API_KEY) throw new Error("CONNPASS_API_KEY is not set.");
+
   // v2 イベント一覧エンドポイント（サブドメイン指定）
   const url = new URL("https://connpass.com/api/v2/events/");
   url.searchParams.set("subdomain", SUBDOMAIN);
@@ -110,12 +112,21 @@ async function main() {
     });
   }
 
-  await fs.mkdir("_data", { recursive: true });
-  await fs.writeFile(
-    OUT,
-    JSON.stringify({ updatedAt: new Date().toISOString(), events }, null, 2)
-  );
-  console.log(`[connpass] Saved ${events.length} events to ${OUT}`);
+  return events;
+}
+
+async function main() {
+  let events;
+  try {
+    events = await fetchEvents();
+  } catch (error) {
+    console.warn(`[connpass] Using published event details: ${error.message}`);
+    events = require("./connpass-fallback.json").filter(event => {
+      const start = new Date(event.started_at);
+      return start >= windowStart && start <= windowEnd;
+    });
+  }
+  await writeEvents(events);
 }
 
 main().catch(err => {
